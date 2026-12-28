@@ -1,3 +1,48 @@
+# MeaTabularBP for Linux
+
+This is a work-in-progress Linux adaptation of the existing MeaTabularBP
+application. It includes local measurement history, manual entry, CSV import,
+charts, and reports. The Omblepy Bluetooth code is included, but Linux
+Bluetooth connectivity has not been tested. On Linux the Prompted BP
+Assistant provides visual guidance only: its system alert may be muted, and
+spoken guidance, pink noise and reading chimes are unavailable. Printing the
+bundled guide is Windows-only; the guide still describes the Windows version.
+Some window-position tests are unreliable under WSLg, so Linux window
+positioning needs further validation.
+
+On Ubuntu, install Python with Tkinter, a PDF opener, and the DejaVu fonts,
+then install the Python dependencies:
+
+```sh
+sudo apt install python3 python3-venv python3-tk fonts-dejavu-core xdg-utils
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python bp_test_display.py
+```
+
+The application requires a graphical desktop (or WSLg). It stores the source
+version's database at `~/SQLite_UserDate/readings.sqlite3` and other working
+data under `~/.mea-tabular-bp/readings`. These files and exported reports can
+contain unencrypted health information; protect the account, device and backups.
+Measurements and assessments are not diagnoses.
+
+If system Tkinter cannot be installed, a user-local Python runtime can be
+installed instead (this requires an existing Python installation with `venv`
+and `pip`, DejaVu fonts, and a graphical desktop):
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install uv
+export UV_PYTHON_INSTALL_DIR="$PWD/.venv/python-runtime"
+.venv/bin/uv python install --no-bin 3.14
+.venv/bin/uv venv --managed-python --python 3.14 .venv/linux-app
+.venv/bin/uv pip install --python .venv/linux-app/bin/python -r requirements.txt
+.venv/linux-app/bin/python bp_test_display.py
+```
+
+The application was copied from `felthamn136/MeaTabular` at commit `c7f7f94`;
+the following section documents the included Omblepy project.
+
 # Omblepy
 
 Cli tool to read records from Omron Bluetooth-LE measurement instruments
@@ -16,6 +61,29 @@ Cli tool to read records from Omron Bluetooth-LE measurement instruments
 | all os <br>+ esp32 | ✅ | bluetooth communication handled by esp32, bride via usb serial, see semi finished [esp32 bridge version](https://github.com/userx14/omblepy/tree/esp32bridge). |
 
 ## Usage
+### Basic Bluetooth connection test
+
+With the dependencies from `requirements.txt` installed and your Bluetooth adapter enabled,
+put the monitor into Bluetooth mode and scan for nearby devices:
+
+```
+python3 bluetooth_test.py
+```
+
+Find your monitor in the list, then scan again and connect using its address:
+
+```
+python3 bluetooth_test.py --address AA:BB:CC:DD:EE:FF
+```
+
+Use `--timeout 20` to allow more time for scanning and connecting. The test only checks
+the BLE connection; it does not explicitly pair, read measurements, or write device data.
+Your operating system may still display a pairing prompt. A successful connection does
+not guarantee that omblepy can pair with or read the monitor. WSL needs a Bluetooth
+adapter exposed to Linux, for example a USB adapter attached through usbipd-win.
+
+### Reading records
+
 For the first time pairing process you need to use the -p flag and enable pairing mode by holding the bluetooth button until you see the blinking -P- in the display:
 ```
 python ./omblepy.py -p -d HEM-7322T
