@@ -4,6 +4,7 @@ import base64
 import json
 import os
 import queue
+import shutil
 import subprocess
 import threading
 import time
@@ -97,6 +98,44 @@ def discover_windows_voices():
     return voices, "; ".join(errors) or None
 
 
+def linux_audio_player():
+    player = next((path for name in ("paplay", "pw-play", "aplay")
+                   if (path := shutil.which(name))), None)
+    if player is None:
+        raise RuntimeError("Install paplay, pw-play, or aplay to play audio")
+    return player
+
+
+def piper_installation():
+    folder = Path.home() / ".local" / "share" / "meatabular-bp" / "piper"
+    python = folder / "venv" / "bin" / "python"
+    model = folder / "voices" / "en_GB-cori-high.onnx"
+    config = model.with_suffix(".onnx.json")
+    if python.is_file() and model.is_file() and config.is_file():
+        return python, model
+    return None
+
+
+def discover_linux_voices():
+    try:
+        result = subprocess.run(
+            ["espeak-ng", "--voices"], capture_output=True, text=True, timeout=15, check=True,
+        )
+        voices = []
+        for line in result.stdout.splitlines()[1:]:
+            fields = line.split()
+            if len(fields) >= 5:
+                voices.append({
+                    "name": fields[3], "language": fields[1], "gender": fields[2],
+                    "id": fields[4], "engine": "espeak",
+                })
+        if not voices:
+            raise ValueError("No eSpeak NG voices were found")
+        return voices, None
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        return [], str(exc)
+
+
 def modern_speech_script(voice_id, text):
     voice_id = voice_id.replace("'", "''")
     text = text.replace("'", "''")
@@ -144,16 +183,28 @@ class MonitoringProtocolDialog(tk.Toplevel):
         self.chime_file = Path(__file__).parent / "assets" / "reading_chime.wav"
         self.noise_enabled = tk.BooleanVar(master=self, value=False)
         self.noise_playing = False
+        self.noise_process = None
+        self.noise_job = None
         self.breathing_enabled = tk.BooleanVar(master=self, value=False)
         self.speech_enabled = tk.BooleanVar(master=self, value=False)
         self.speech_process = None
+        self.speech_synth_process = None
         self.speech_is_reading = False
+        self.speech_deadline = None
+        self.chime_process = None
+        self.chime_job = None
+        self.chime_started = None
         self.voice_results = queue.Queue()
         self.voice_job = None
         self.voices_started = False
         self.voice_names = {}
+        self.piper = piper_installation() if winsound is None else None
+        self.default_voice = (
+            "Windows default" if winsound is not None
+            else "Cori high (Piper)" if self.piper else "eSpeak NG default"
+        )
         self.voice_choice = tk.StringVar(
-            master=self, value="Windows default" if winsound is not None else "Unavailable on Linux"
+            master=self, value=self.default_voice
         )
         self.voice_status = tk.StringVar(master=self)
         self.breathing_stage = None
@@ -212,8 +263,6 @@ class MonitoringProtocolDialog(tk.Toplevel):
             command=self.toggle_noise, style="DashboardCard.TCheckbutton",
         )
         self.noise_button.grid(row=1, column=1, sticky="w", pady=2)
-        if winsound is None:
-            self.noise_button.configure(state="disabled")
         self.speech_button = ttk.Checkbutton(
             self.options_card, text="Spoken guidance", variable=self.speech_enabled, command=self.toggle_speech,
             state="disabled", style="DashboardCard.TCheckbutton",
@@ -253,7 +302,7 @@ class MonitoringProtocolDialog(tk.Toplevel):
             text="IMPORTANT: The app cannot detect when you take a reading. Ensure actual readings are at least "
                  "one minute apart; if you miss a prompt, restart or follow your clinician's advice. "
                  "The timer sequence is a prompting aid, not a NICE requirement."
-                 + (" Audio guidance and chimes are unavailable. Watch the timer; the system alert may be muted."
+                 + (" Audio requires a working output device; watch the timer in case audio is muted."
                     if winsound is None else ""),
             wraplength=850, justify="left", padding=10, style="ProtocolSafety.TLabel",
         )
@@ -428,6 +477,7 @@ class MonitoringProtocolDialog(tk.Toplevel):
             self.timer_id = None
         self.phase = "ready"
         self.stop_speech()
+        self.stop_chime()
         self.update_breathing()
         self.sync_noise()
         self.clock_text.set("00:00")
@@ -441,8 +491,9 @@ class MonitoringProtocolDialog(tk.Toplevel):
             self.timer_id = None
         self.phase = "ready"
         speech_stopped = self.stop_speech()
+        chime_stopped = self.stop_chime()
         noise_stopped = self.sync_noise()
-        if not speech_stopped or not noise_stopped:
+        if not speech_stopped or not chime_stopped or not noise_stopped:
             return False
         if self.voice_job is not None:
             self.after_cancel(self.voice_job)
@@ -459,7 +510,7 @@ class MonitoringProtocolDialog(tk.Toplevel):
             self.speech_button.configure(state="disabled")
             self.voice_picker.configure(state="disabled")
             self.speech_status.set("")
-        elif winsound is not None:
+        else:
             self.speech_button.configure(state="normal")
         self.breathing_stage = None
         elapsed = max(0, int(time.monotonic() - self.phase_started)) if self.phase == "rest" else None
@@ -515,16 +566,18 @@ class MonitoringProtocolDialog(tk.Toplevel):
 
     def discover_voices(self):
         self.voices_started = True
-        self.voice_status.set("Finding installed Windows voices...")
+        self.voice_status.set("Finding installed Windows voices..." if winsound is not None
+                              else "Finding installed voices...")
 
         def worker():
-            self.voice_results.put(discover_windows_voices())
+            self.voice_results.put(discover_windows_voices() if winsound is not None else discover_linux_voices())
 
         try:
             threading.Thread(target=worker, daemon=True).start()
         except RuntimeError as exc:
             self.voices_started = False
-            self.voice_status.set(f"Voice selection unavailable: {exc}. Windows default will be used.")
+            default = "Windows default" if winsound is not None else "The default voice"
+            self.voice_status.set(f"Voice selection unavailable: {exc}. {default} will be used.")
             return
         self.voice_job = self.after(100, self.receive_voices)
 
@@ -536,9 +589,13 @@ class MonitoringProtocolDialog(tk.Toplevel):
             self.voice_job = self.after(100, self.receive_voices)
             return
         self.voice_names = {}
+        if self.piper:
+            self.voice_names["eSpeak NG default"] = {"engine": "espeak", "id": None}
         for voice in voices:
             if voice.get("engine") == "modern":
                 label = f"{voice['name']} ({voice['gender']}, {voice['language']}, Windows modern)"
+            elif voice.get("engine") == "espeak":
+                label = f"{voice['name']} ({voice['language']}, {voice['gender']})"
             else:
                 label = f"{voice['name']} ({voice['gender']})"
             unique_label = label
@@ -547,19 +604,23 @@ class MonitoringProtocolDialog(tk.Toplevel):
                 unique_label = f"{label} [{number}]"
                 number += 1
             self.voice_names[unique_label] = voice
-        self.voice_picker.configure(values=("Windows default", *self.voice_names))
+        self.voice_picker.configure(values=(self.default_voice, *self.voice_names))
         if self.voice_names and self.speech_enabled.get():
             self.voice_picker.configure(state="readonly")
         if error:
-            self.voice_status.set(f"Some Windows voices could not be loaded: {error}.")
+            label = "Windows voices" if winsound is not None else "voices"
+            self.voice_status.set(f"Some {label} could not be loaded: {error}.")
         elif not self.voice_names:
-            self.voice_status.set("No compatible Windows voices were found.")
-        else:
+            self.voice_status.set("No compatible Windows voices were found." if winsound is not None
+                                  else "No compatible voices were found.")
+        elif winsound is not None:
             genders = {voice["gender"].casefold() for voice in voices}
             missing = [gender for gender in ("male", "female") if gender not in genders]
             self.voice_status.set(
                 f"No Windows voice labelled {' or '.join(missing)} is available." if missing else ""
             )
+        else:
+            self.voice_status.set("")
 
     def speak(self, text, *, reading=False):
         if not self.stop_speech():
@@ -567,11 +628,13 @@ class MonitoringProtocolDialog(tk.Toplevel):
             return False
         choice = self.voice_choice.get()
         selected = self.voice_names.get(choice)
-        if choice != "Windows default" and selected is None:
+        if choice != self.default_voice and selected is None:
             self.speech_enabled.set(False)
             self.voice_picker.configure(state="disabled")
             self.speech_status.set("The selected voice is unavailable. Visual guidance continues.")
             return False
+        if winsound is None:
+            return self.speak_linux(text, selected, reading)
         if selected and selected.get("engine") == "modern":
             script = modern_speech_script(selected["id"], text)
         else:
@@ -599,6 +662,40 @@ class MonitoringProtocolDialog(tk.Toplevel):
         self.speech_status.set("Spoken stage guidance is on; the breathing count is shown on screen.")
         return True
 
+    def speak_linux(self, text, selected, reading):
+        try:
+            player = linux_audio_player()
+            if selected is None and self.piper:
+                python, model = self.piper
+                command = [str(python), "-m", "piper_tts", "-m", str(model), "-f", "-", "--", text]
+            else:
+                command = ["espeak-ng", "--stdout"]
+                if selected and selected["id"]:
+                    command.extend(["-v", selected["id"]])
+                command.append(text)
+            self.speech_synth_process = subprocess.Popen(
+                command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            )
+            stream = self.speech_synth_process.stdout
+            try:
+                arguments = [player] if Path(player).name == "paplay" else [player, "-"]
+                self.speech_process = subprocess.Popen(
+                    arguments, stdin=stream, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+            finally:
+                stream.close()
+        except (OSError, RuntimeError) as exc:
+            stopped = self.stop_speech()
+            stop_error = "" if stopped else f" {self.speech_status.get()}"
+            self.speech_enabled.set(False)
+            self.voice_picker.configure(state="disabled")
+            self.speech_status.set(f"Spoken guidance could not start: {exc}.{stop_error} Visual guidance continues.")
+            return False
+        self.speech_is_reading = reading
+        self.speech_deadline = time.monotonic() + 30 + len(text.split())
+        self.speech_status.set("Spoken stage guidance is on; the breathing count is shown on screen.")
+        return True
+
     def prompt_reading(self, text):
         noise_stopped = self.sync_noise()
         if self.breathing_enabled.get() and self.speech_enabled.get() and self.speak(text, reading=True):
@@ -609,48 +706,115 @@ class MonitoringProtocolDialog(tk.Toplevel):
             self.bell()
 
     def play_chime(self):
-        if winsound is None:
-            self.bell()
-            return
         try:
             if not self.chime_file.is_file():
                 raise FileNotFoundError("The reading chime is missing")
-            winsound.PlaySound(
-                str(self.chime_file), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT,
-            )
+            if winsound is None:
+                if not self.stop_chime():
+                    self.bell()
+                    return
+                player = linux_audio_player()
+                self.chime_process = subprocess.Popen(
+                    [player, str(self.chime_file)],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+                self.chime_started = time.monotonic()
+                self.speech_status.set("")
+                self.chime_job = self.after(100, self.check_chime)
+            else:
+                winsound.PlaySound(
+                    str(self.chime_file), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT,
+                )
         except (OSError, RuntimeError) as exc:
             self.speech_status.set(f"Could not play reading chime: {exc}. Using the system alert.")
             self.bell()
 
+    def check_chime(self):
+        self.chime_job = None
+        result = self.chime_process.poll()
+        if result is None:
+            if time.monotonic() - self.chime_started >= 10:
+                if self.stop_chime():
+                    self.speech_status.set("Reading chime timed out. Using the system alert.")
+                    self.bell()
+                else:
+                    self.chime_job = self.after(500, self.check_chime)
+                return
+            self.chime_job = self.after(100, self.check_chime)
+            return
+        self.chime_process = None
+        self.chime_started = None
+        if result != 0:
+            self.speech_status.set(f"Reading chime failed (error {result}). Using the system alert.")
+            self.bell()
+
+    def stop_chime(self):
+        if self.chime_process is None:
+            return True
+        try:
+            if self.chime_process.poll() is None:
+                self.chime_process.terminate()
+                self.chime_process.wait(timeout=0.5)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            self.speech_status.set(f"Could not stop reading chime: {exc}. Try again.")
+            return False
+        self.chime_process = None
+        self.chime_started = None
+        if self.chime_job is not None:
+            self.after_cancel(self.chime_job)
+            self.chime_job = None
+        return True
+
     def check_speech(self):
         if self.speech_process is None:
             return
+        if self.speech_deadline is not None and time.monotonic() >= self.speech_deadline:
+            reading = self.speech_is_reading
+            if self.stop_speech():
+                self.speech_is_reading = reading
+                self.speech_failed("Spoken guidance timed out. Visual guidance continues.")
+            return
         result = self.speech_process.poll()
+        if self.speech_synth_process is not None:
+            synth_result = self.speech_synth_process.poll()
+            if result is None or synth_result is None:
+                return
+            self.speech_synth_process = None
+            result = result or synth_result
         if result is not None:
             self.speech_process = None
+            self.speech_deadline = None
             if result != 0:
-                self.speech_enabled.set(False)
-                self.voice_picker.configure(state="disabled")
-                self.speech_status.set(f"Spoken guidance failed (error {result}). Visual guidance continues.")
-                if self.speech_is_reading and self.phase in ("pause", "reading", "complete"):
-                    if self.noise_playing:
-                        self.bell()
-                    else:
-                        self.play_chime()
+                self.speech_failed(f"Spoken guidance failed (error {result}). Visual guidance continues.")
             self.speech_is_reading = False
 
+    def speech_failed(self, message):
+        self.speech_enabled.set(False)
+        self.voice_picker.configure(state="disabled")
+        self.speech_status.set(message)
+        if self.speech_is_reading and self.phase in ("pause", "reading", "complete"):
+            if self.noise_playing:
+                self.bell()
+            else:
+                self.play_chime()
+                chime_status = self.speech_status.get()
+                if chime_status != message:
+                    self.speech_status.set(f"{message} {chime_status}".strip())
+        self.speech_is_reading = False
+
     def stop_speech(self):
-        if self.speech_process is None:
-            return True
         try:
-            if self.speech_process.poll() is None:
-                self.speech_process.terminate()
-                self.speech_process.wait(timeout=0.5)
+            for process in (self.speech_process, self.speech_synth_process):
+                if process is not None and process.poll() is None:
+                    process.terminate()
+                    process.wait(timeout=0.5)
         except (OSError, subprocess.TimeoutExpired) as exc:
             self.speech_status.set(f"Could not stop spoken guidance: {exc}. Try again.")
             return False
         self.speech_process = None
+        self.speech_synth_process = None
         self.speech_is_reading = False
+        self.speech_deadline = None
         return True
 
     def toggle_noise(self):
@@ -676,20 +840,56 @@ class MonitoringProtocolDialog(tk.Toplevel):
                 )
                 return False
             try:
-                winsound.PlaySound(
-                    str(self.noise_file),
-                    winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_LOOP | winsound.SND_NODEFAULT,
-                )
+                if winsound is None:
+                    self.noise_process = subprocess.Popen(
+                        [linux_audio_player(), str(self.noise_file)],
+                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    )
+                    self.noise_job = self.after(100, self.check_noise)
+                else:
+                    winsound.PlaySound(
+                        str(self.noise_file),
+                        winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_LOOP | winsound.SND_NODEFAULT,
+                    )
             except (OSError, RuntimeError) as exc:
                 self.noise_enabled.set(False)
-                self.show_error("Could not play pink noise", str(exc))
+                if winsound is None:
+                    self.speech_status.set(f"Could not play pink noise: {exc}.")
+                else:
+                    self.show_error("Could not play pink noise", str(exc))
                 return False
             self.noise_playing = True
         elif not should_play and self.noise_playing:
             try:
-                winsound.PlaySound(None, 0)
-            except (OSError, RuntimeError) as exc:
-                self.show_error("Could not stop pink noise", str(exc))
+                if winsound is None:
+                    if self.noise_process.poll() is None:
+                        self.noise_process.terminate()
+                        self.noise_process.wait(timeout=0.5)
+                    self.noise_process = None
+                    if self.noise_job is not None:
+                        self.after_cancel(self.noise_job)
+                        self.noise_job = None
+                else:
+                    winsound.PlaySound(None, 0)
+            except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+                if winsound is None:
+                    self.speech_status.set(f"Could not stop pink noise: {exc}.")
+                else:
+                    self.show_error("Could not stop pink noise", str(exc))
                 return False
             self.noise_playing = False
         return True
+
+    def check_noise(self):
+        self.noise_job = None
+        result = self.noise_process.poll()
+        if result is None:
+            self.noise_job = self.after(100, self.check_noise)
+            return
+        self.noise_process = None
+        self.noise_playing = False
+        if result:
+            self.noise_enabled.set(False)
+            self.speech_status.set(f"Pink noise playback failed (error {result}).")
+            return
+        self.sync_noise()

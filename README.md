@@ -4,17 +4,34 @@ This is a work-in-progress Linux adaptation of the existing MeaTabularBP
 application. It includes local measurement history, manual entry, CSV import,
 charts, and reports. The Omblepy Bluetooth code is included, but Linux
 Bluetooth connectivity has not been tested. On Linux the Prompted BP
-Assistant provides visual guidance only: its system alert may be muted, and
-spoken guidance, pink noise and reading chimes are unavailable. Printing the
+Assistant uses the bundled reading chime and pink-noise recording with `paplay`,
+`pw-play`, or `aplay`, and uses eSpeak NG or optionally Piper for spoken guidance. If chime playback
+fails, it displays an error and uses the system alert, which may be muted. Printing the
 bundled guide is Windows-only; the guide still describes the Windows version.
 Some window-position tests are unreliable under WSLg, so Linux window
 positioning needs further validation.
 
-On Ubuntu, install Python with Tkinter, a PDF opener, and the DejaVu fonts,
-then install the Python dependencies:
+### Ubuntu/Debian installation
+
+Build the package from the source checkout, then install it with APT:
 
 ```sh
-sudo apt install python3 python3-venv python3-tk fonts-dejavu-core xdg-utils
+python3 tools/build_linux_deb.py
+sudo apt install ./dist/meatabular-bp_*_all.deb
+```
+
+APT installs the application and its available system and Python dependencies,
+including the audio player, speech engine, PDF viewer, and Bluetooth support. Building needs
+Python 3 and `dpkg-deb`; installation needs administrator permission, enabled
+package repositories and an internet connection. Launch **MeaTabular BP** from
+the application menu or run `meatabular-bp`. A graphical desktop, working audio
+service and Bluetooth hardware are still needed for those features.
+
+For source development on Ubuntu, install Python with Tkinter, a PDF opener,
+and the DejaVu fonts, then install the Python dependencies:
+
+```sh
+sudo apt install python3 python3-venv python3-tk fonts-dejavu-core xdg-utils pulseaudio-utils espeak-ng
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python bp_test_display.py
@@ -25,6 +42,32 @@ version's database at `~/SQLite_UserDate/readings.sqlite3` and other working
 data under `~/.mea-tabular-bp/readings`. These files and exported reports can
 contain unencrypted health information; protect the account, device and backups.
 Measurements and assessments are not diagnoses.
+PDF previews open in the system's default PDF viewer. Under WSL the app uses
+`gio` when available so the Linux viewer association is respected.
+
+### Optional natural speech on Linux
+
+The Prompted BP Assistant can use the offline Piper voice Cori high instead of
+eSpeak NG. Piper is GPL-3.0-or-later; check its licence and the voice's model
+card before redistributing them. Install it separately in a user-local
+environment and download the voice and its model card. Run these commands
+from the source checkout; for the Debian package, replace
+`requirements-piper.txt` with `/usr/share/meatabular-bp/requirements-piper.txt`:
+
+```sh
+python3 -m venv ~/.local/share/meatabular-bp/piper/venv
+~/.local/share/meatabular-bp/piper/venv/bin/python -m pip install -r requirements-piper.txt
+mkdir -p ~/.local/share/meatabular-bp/piper/voices
+cd ~/.local/share/meatabular-bp/piper/voices
+curl -fLO https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/en/en_GB/cori/high/en_GB-cori-high.onnx
+curl -fLO https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/en/en_GB/cori/high/en_GB-cori-high.onnx.json
+curl -fLO https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/en/en_GB/cori/high/MODEL_CARD
+```
+
+Reopen the app after installation. Cori becomes the default voice when Piper
+and both model files are present; eSpeak NG remains selectable. If Piper
+fails during a session, the app reports the failure and uses its existing
+reading alert; select eSpeak NG to continue with spoken guidance.
 
 If system Tkinter cannot be installed, a user-local Python runtime can be
 installed instead (this requires an existing Python installation with `venv`

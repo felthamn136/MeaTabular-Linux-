@@ -44,6 +44,28 @@ OPTIONS = ReportOptions(date(2026, 1, 1), date(2026, 1, 2), True, True, True, Tr
 
 
 class ReportOpenerTests(unittest.TestCase):
+    def test_wsl_prefers_gio_to_open_the_linux_default_viewer(self):
+        with (
+            patch("bp_app.report_view.sys.platform", "linux"),
+            patch.dict("bp_app.report_view.os.environ", {"WSL_DISTRO_NAME": "Ubuntu"}),
+            patch("bp_app.report_view.shutil.which", side_effect=["/usr/bin/xdg-open", "/usr/bin/gio"]),
+            patch("bp_app.report_view.subprocess.run") as run,
+        ):
+            open_report_file(Path("/tmp/example report.pdf"))
+        self.assertEqual(run.call_args.args[0], ["/usr/bin/gio", "open", "/tmp/example report.pdf"])
+        self.assertEqual(run.call_args.kwargs["stdout"], subprocess.DEVNULL)
+        self.assertNotEqual(run.call_args.kwargs["stderr"], subprocess.PIPE)
+
+    def test_other_linux_uses_xdg_open_when_available(self):
+        with (
+            patch("bp_app.report_view.sys.platform", "linux"),
+            patch.dict("bp_app.report_view.os.environ", {"WSL_DISTRO_NAME": ""}),
+            patch("bp_app.report_view.shutil.which", return_value="/usr/bin/xdg-open"),
+            patch("bp_app.report_view.subprocess.run") as run,
+        ):
+            open_report_file(Path("/tmp/example report.pdf"))
+        self.assertEqual(run.call_args.args[0], ["/usr/bin/xdg-open", "/tmp/example report.pdf"])
+
     def test_linux_uses_gio_if_xdg_open_is_unavailable(self):
         with (
             patch("bp_app.report_view.sys.platform", "linux"),
@@ -60,11 +82,14 @@ class ReportOpenerTests(unittest.TestCase):
             self.assertRaisesRegex(OSError, "Install xdg-open or gio"),
         ):
             open_report_file(Path("/tmp/report.pdf"))
-        error = subprocess.CalledProcessError(1, ["xdg-open"], stderr="No viewer")
+        def fail_with_error(*args, **kwargs):
+            kwargs["stderr"].write(b"No viewer")
+            raise subprocess.CalledProcessError(1, args[0])
+
         with (
             patch("bp_app.report_view.sys.platform", "linux"),
             patch("bp_app.report_view.shutil.which", return_value="/usr/bin/xdg-open"),
-            patch("bp_app.report_view.subprocess.run", side_effect=error),
+            patch("bp_app.report_view.subprocess.run", side_effect=fail_with_error),
             self.assertRaisesRegex(OSError, "No viewer"),
         ):
             open_report_file(Path("/tmp/report.pdf"))

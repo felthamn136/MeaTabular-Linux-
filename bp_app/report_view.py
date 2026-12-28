@@ -24,19 +24,22 @@ def open_report_file(path):
         os.startfile(str(path))
         return
     opener = shutil.which("xdg-open")
-    if opener:
+    gio = shutil.which("gio") if not opener or os.environ.get("WSL_DISTRO_NAME") else None
+    if gio:
+        command = [gio, "open", str(path)]
+    elif opener:
         command = [opener, str(path)]
     else:
-        opener = shutil.which("gio")
-        if not opener:
-            raise OSError("Install xdg-open or gio to open the report preview.")
-        command = [opener, "open", str(path)]
-    try:
-        subprocess.run(command, check=True, capture_output=True, text=True, timeout=15)
-    except subprocess.CalledProcessError as exc:
-        raise OSError(f"Could not open report preview: {exc.stderr.strip()}") from exc
-    except subprocess.TimeoutExpired as exc:
-        raise OSError("Opening the report preview timed out.") from exc
+        raise OSError("Install xdg-open or gio to open the report preview.")
+    with tempfile.TemporaryFile() as errors:
+        try:
+            subprocess.run(command, check=True, stdout=subprocess.DEVNULL, stderr=errors, timeout=15)
+        except subprocess.CalledProcessError as exc:
+            errors.seek(0)
+            message = errors.read().decode("utf-8", errors="replace").strip()
+            raise OSError(f"Could not open report preview: {message}") from exc
+        except subprocess.TimeoutExpired as exc:
+            raise OSError("Opening the report preview timed out.") from exc
 
 
 class ReportPreviewMixin:
