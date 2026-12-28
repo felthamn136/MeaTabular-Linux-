@@ -258,6 +258,7 @@ class MonitoringProtocolLinuxTests(unittest.TestCase):
             self.assertEqual(
                 launch.call_args_list[0].args[0],
                 ["/piper/bin/python", "-m", "piper_tts", "-m", "/voices/cori.onnx",
+                 "--length-scale", "1.3", "--sentence-silence", "0.6",
                  "-f", "-", "--", "Take a reading."],
             )
             dialog.check_speech()
@@ -285,6 +286,19 @@ class MonitoringProtocolLinuxTests(unittest.TestCase):
                 model.touch()
                 self.assertIsNone(piper_installation())
                 model.with_suffix(".onnx.json").touch()
+                self.assertEqual(piper_installation(), (python, model))
+
+    def test_appimage_uses_bundled_piper_and_voice(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            python = root / "usr/python/bin/python3"
+            model = root / "usr/voices/en_GB-cori-high.onnx"
+            python.parent.mkdir(parents=True)
+            model.parent.mkdir(parents=True)
+            python.touch()
+            model.touch()
+            model.with_suffix(".onnx.json").touch()
+            with patch.dict("os.environ", {"MEATABULAR_APPIMAGE_ROOT": folder}):
                 self.assertEqual(piper_installation(), (python, model))
 
     def test_failed_spoken_reading_retains_error_after_chime_starts(self):
@@ -332,6 +346,69 @@ class MonitoringProtocolLinuxTests(unittest.TestCase):
         self.assertFalse(dialog.speech_enabled.get())
         self.assertIn("could not start", dialog.speech_status.get())
         chime.assert_called_once()
+
+    def test_speech_start_error_is_retained_when_real_chime_starts_and_fails(self):
+        dialog = self.dialog
+        dialog.phase = "pause"
+        dialog.breathing_enabled.set(True)
+        dialog.speech_enabled.set(True)
+        chime = Mock()
+        chime.poll.return_value = 1
+        with (
+            patch("bp_app.monitoring_protocol_view.shutil.which", return_value="/usr/bin/paplay"),
+            patch("bp_app.monitoring_protocol_view.subprocess.Popen",
+                  side_effect=[OSError("synth unavailable"), chime]),
+            patch.object(dialog, "after", return_value="job"),
+            patch.object(dialog, "bell") as bell,
+        ):
+            dialog.prompt_reading("Take a reading.")
+            self.assertFalse(dialog.speech_enabled.get())
+            self.assertIs(dialog.chime_process, chime)
+            self.assertIn("synth unavailable", dialog.speech_status.get())
+            dialog.check_chime()
+            self.assertIn("synth unavailable", dialog.speech_status.get())
+            self.assertIn("chime failed", dialog.speech_status.get())
+            bell.assert_called_once()
+
+    def test_speech_and_chime_start_errors_are_both_reported(self):
+        dialog = self.dialog
+        dialog.phase = "pause"
+        dialog.breathing_enabled.set(True)
+        dialog.speech_enabled.set(True)
+        with (
+            patch("bp_app.monitoring_protocol_view.shutil.which", return_value="/usr/bin/paplay"),
+            patch("bp_app.monitoring_protocol_view.subprocess.Popen",
+                  side_effect=[OSError("synth unavailable"), OSError("player unavailable")]),
+            patch.object(dialog, "bell") as bell,
+        ):
+            dialog.prompt_reading("Take a reading.")
+        self.assertIn("synth unavailable", dialog.speech_status.get())
+        self.assertIn("player unavailable", dialog.speech_status.get())
+        bell.assert_called_once()
+
+    def test_speech_error_is_retained_when_fallback_chime_times_out(self):
+        dialog = self.dialog
+        dialog.phase = "pause"
+        dialog.breathing_enabled.set(True)
+        dialog.speech_enabled.set(True)
+        chime = Mock()
+        chime.poll.return_value = None
+        with (
+            patch("bp_app.monitoring_protocol_view.time.monotonic") as clock,
+            patch("bp_app.monitoring_protocol_view.shutil.which", return_value="/usr/bin/paplay"),
+            patch("bp_app.monitoring_protocol_view.subprocess.Popen",
+                  side_effect=[OSError("synth unavailable"), chime]),
+            patch.object(dialog, "after", return_value="job"),
+            patch.object(dialog, "after_cancel"),
+            patch.object(dialog, "bell") as bell,
+        ):
+            clock.return_value = 0
+            dialog.prompt_reading("Take a reading.")
+            clock.return_value = 10
+            dialog.check_chime()
+        self.assertIn("synth unavailable", dialog.speech_status.get())
+        self.assertIn("chime timed out", dialog.speech_status.get())
+        bell.assert_called_once()
 
     def test_hung_spoken_reading_stops_and_falls_back_to_chime(self):
         dialog = self.dialog

@@ -19,7 +19,7 @@ class LinuxPackageTests(unittest.TestCase):
                 ["dpkg-deb", "--field", str(package), "Depends"], text=True,
             )
             for name in (
-                "python3-tk", "python3-bleak", "python3-terminaltables", "python3-reportlab",
+                "python3-tk", "python3-bleak", "python3-dbus-fast", "python3-terminaltables", "python3-reportlab",
                 "python3-pil.imagetk", "fonts-dejavu-core", "xdg-utils", "evince",
                 "pulseaudio-utils", "espeak-ng", "bluez",
             ):

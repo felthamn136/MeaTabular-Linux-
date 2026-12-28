@@ -107,8 +107,13 @@ def linux_audio_player():
 
 
 def piper_installation():
-    folder = Path.home() / ".local" / "share" / "meatabular-bp" / "piper"
-    python = folder / "venv" / "bin" / "python"
+    appimage_root = os.environ.get("MEATABULAR_APPIMAGE_ROOT")
+    if appimage_root:
+        folder = Path(appimage_root) / "usr"
+        python = folder / "python" / "bin" / "python3"
+    else:
+        folder = Path.home() / ".local" / "share" / "meatabular-bp" / "piper"
+        python = folder / "venv" / "bin" / "python"
     model = folder / "voices" / "en_GB-cori-high.onnx"
     config = model.with_suffix(".onnx.json")
     if python.is_file() and model.is_file() and config.is_file():
@@ -194,6 +199,7 @@ class MonitoringProtocolDialog(tk.Toplevel):
         self.chime_process = None
         self.chime_job = None
         self.chime_started = None
+        self.chime_speech_error = ""
         self.voice_results = queue.Queue()
         self.voice_job = None
         self.voices_started = False
@@ -667,7 +673,11 @@ class MonitoringProtocolDialog(tk.Toplevel):
             player = linux_audio_player()
             if selected is None and self.piper:
                 python, model = self.piper
-                command = [str(python), "-m", "piper_tts", "-m", str(model), "-f", "-", "--", text]
+                command = [
+                    str(python), "-m", "piper_tts", "-m", str(model),
+                    "--length-scale", "1.3", "--sentence-silence", "0.6",
+                    "-f", "-", "--", text,
+                ]
             else:
                 command = ["espeak-ng", "--stdout"]
                 if selected and selected["id"]:
@@ -698,12 +708,25 @@ class MonitoringProtocolDialog(tk.Toplevel):
 
     def prompt_reading(self, text):
         noise_stopped = self.sync_noise()
-        if self.breathing_enabled.get() and self.speech_enabled.get() and self.speak(text, reading=True):
+        speech_attempted = self.breathing_enabled.get() and self.speech_enabled.get()
+        if speech_attempted and self.speak(text, reading=True):
             return
         if noise_stopped:
-            self.play_chime()
+            if speech_attempted:
+                self.play_chime_after_speech_failure()
+            else:
+                self.play_chime()
         else:
             self.bell()
+
+    def play_chime_after_speech_failure(self):
+        speech_error = self.speech_status.get()
+        self.play_chime()
+        chime_status = self.speech_status.get()
+        if chime_status != speech_error:
+            self.speech_status.set(f"{speech_error} {chime_status}".strip())
+        if self.chime_process is not None:
+            self.chime_speech_error = speech_error
 
     def play_chime(self):
         try:
@@ -734,10 +757,15 @@ class MonitoringProtocolDialog(tk.Toplevel):
         result = self.chime_process.poll()
         if result is None:
             if time.monotonic() - self.chime_started >= 10:
+                speech_error = self.chime_speech_error
                 if self.stop_chime():
-                    self.speech_status.set("Reading chime timed out. Using the system alert.")
+                    self.speech_status.set(
+                        f"{speech_error} Reading chime timed out. Using the system alert.".strip()
+                    )
                     self.bell()
                 else:
+                    if speech_error:
+                        self.speech_status.set(f"{speech_error} {self.speech_status.get()}")
                     self.chime_job = self.after(500, self.check_chime)
                 return
             self.chime_job = self.after(100, self.check_chime)
@@ -745,11 +773,15 @@ class MonitoringProtocolDialog(tk.Toplevel):
         self.chime_process = None
         self.chime_started = None
         if result != 0:
-            self.speech_status.set(f"Reading chime failed (error {result}). Using the system alert.")
+            self.speech_status.set(
+                f"{self.chime_speech_error} Reading chime failed (error {result}). Using the system alert.".strip()
+            )
             self.bell()
+        self.chime_speech_error = ""
 
     def stop_chime(self):
         if self.chime_process is None:
+            self.chime_speech_error = ""
             return True
         try:
             if self.chime_process.poll() is None:
@@ -760,6 +792,7 @@ class MonitoringProtocolDialog(tk.Toplevel):
             return False
         self.chime_process = None
         self.chime_started = None
+        self.chime_speech_error = ""
         if self.chime_job is not None:
             self.after_cancel(self.chime_job)
             self.chime_job = None
@@ -796,10 +829,7 @@ class MonitoringProtocolDialog(tk.Toplevel):
             if self.noise_playing:
                 self.bell()
             else:
-                self.play_chime()
-                chime_status = self.speech_status.get()
-                if chime_status != message:
-                    self.speech_status.set(f"{message} {chime_status}".strip())
+                self.play_chime_after_speech_failure()
         self.speech_is_reading = False
 
     def stop_speech(self):

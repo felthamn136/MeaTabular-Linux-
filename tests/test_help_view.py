@@ -464,6 +464,7 @@ class HelpViewTests(unittest.TestCase):
             pages = json.loads(archive.read("manifest.json"))["pages"]
         for number in (11, 14, 22):
             self.assertIn("device setup", pages[number - 1].casefold())
+        self.assertIn("use in-app linux pairing confirmation", " ".join(pages[13].casefold().split()))
         self.assertNotIn("device settings", " ".join(pages).casefold())
         self.assertIn("question-mark help button", " ".join(pages[10].casefold().split()))
         self.assertIn("about: view the application version", " ".join(pages[10].casefold().split()))
@@ -485,6 +486,8 @@ class HelpViewTests(unittest.TestCase):
         faq = " ".join(pages[22].casefold().split())
         self.assertIn("major.minor.patch", faq)
         self.assertIn("about tab shows the installed version", faq)
+        self.assertIn("alpha and beta suffixes identify pre-releases", faq)
+        self.assertIn("linux edition uses its own version sequence", faq)
         self.assertIn("database schema versions are separate", faq)
         dashboard, appearance, sessions, statistics, report, troubleshooting = (
             " ".join(pages[number - 1].casefold().split()) for number in (12, 13, 17, 18, 20, 22)
@@ -502,6 +505,12 @@ class HelpViewTests(unittest.TestCase):
         self.assertIn("remain unassigned", sessions)
         self.assertIn("breathing guidance is optional", sessions)
         self.assertIn("the count is visual", sessions)
+        self.assertIn("espeak ng", sessions)
+        self.assertIn("piper cori high", sessions)
+        self.assertIn("installed separately", sessions)
+        self.assertIn("slower speech and longer sentence pauses", sessions)
+        self.assertIn("select espeak manually if piper fails", sessions)
+        self.assertIn("paplay, pw-play or aplay", sessions)
         self.assertIn("prompted bp assistant", sessions)
         self.assertNotIn("prompted pb assistant", " ".join(pages).casefold())
         self.assertIn("select finish session afterwards", sessions)

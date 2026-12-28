@@ -6,6 +6,7 @@ import queue
 import re
 import sqlite3
 import subprocess
+import sys
 import threading
 import uuid
 from collections import deque
@@ -35,6 +36,7 @@ from .device_connection import (
 )
 from .help_view import HelpWindow
 from .home_assessment_view import HomeAssessmentDialog
+from .linux_bluetooth_agent import pair_with_confirmation
 from .manual_entry_view import ManualEntryDialog
 from .medication_view import MedicationRegister
 from .monitoring_protocol_view import MonitoringProtocolDialog
@@ -196,25 +198,41 @@ def describe_transfer_error(error, stage):
     )
 
 
+def describe_pairing_error(error):
+    details = str(error).lower()
+    if "not advertising within" in details or "bleakdevicenotfounderror" in details:
+        return "The monitor was not found. Check its address and put it back in pairing mode before retrying."
+    if "could not enter key programming mode" in details:
+        return (
+            "The monitor rejected the pairing request. Check that -P- is blinking and approve any "
+            "Bluetooth authorization request before retrying."
+        )
+    if isinstance(error, subprocess.TimeoutExpired):
+        return "Pairing timed out. Check the monitor and any Bluetooth authorization request before retrying."
+    return "Pairing did not complete. Check Bluetooth and the monitor, then review the technical details."
+
+
 class SyncErrorDialog(tk.Toplevel):
-    def __init__(self, parent, message, details, log_path, view_log, closed):
+    def __init__(self, parent, message, details, log_path, view_log, closed, *,
+                 title="Synchronisation problem", heading="We couldn't synchronise"):
         super().__init__(parent)
         self.withdraw()
         self.transient(parent)
-        self.title("Synchronisation problem")
+        self.title(title)
         self.resizable(False, False)
         self.closed = closed
         self.message = message
         self.details = details
         content = ttk.Frame(self, padding=16)
         content.pack(fill="both", expand=True)
-        ttk.Label(content, text="We couldn't synchronise", font=("TkDefaultFont", 11, "bold")).pack(
+        ttk.Label(content, text=heading, font=("TkDefaultFont", 11, "bold")).pack(
             anchor="w", pady=(0, 10)
         )
         ttk.Label(content, text=message, wraplength=430, justify="left").pack(anchor="w")
-        ttk.Label(content, text=f"Error log: {log_path}", wraplength=430, justify="left").pack(
-            anchor="w", pady=(10, 0)
-        )
+        if log_path is not None:
+            ttk.Label(content, text=f"Error log: {log_path}", wraplength=430, justify="left").pack(
+                anchor="w", pady=(10, 0)
+            )
         self.details_frame = ttk.Frame(content)
         text = tk.Text(self.details_frame, width=58, height=6, wrap="word")
         scroll = ttk.Scrollbar(self.details_frame, orient="vertical", command=text.yview)
@@ -227,8 +245,9 @@ class SyncErrorDialog(tk.Toplevel):
         actions.pack(fill="x", pady=(14, 0))
         self.details_button = ttk.Button(actions, text="Show technical details", command=self.toggle_details)
         self.details_button.pack(side="left", padx=(0, 8))
-        self.log_button = ttk.Button(actions, text="View error log", command=view_log)
-        self.log_button.pack(side="left", padx=(0, 8))
+        if view_log is not None:
+            self.log_button = ttk.Button(actions, text="View error log", command=view_log)
+            self.log_button.pack(side="left", padx=(0, 8))
         self.close_button = ttk.Button(actions, text="Close", command=self.close)
         self.close_button.pack(side="left")
         self.protocol("WM_DELETE_WINDOW", self.close)
@@ -246,6 +265,40 @@ class SyncErrorDialog(tk.Toplevel):
 
     def close(self):
         self.grab_release()
+        self.closed()
+        self.destroy()
+
+
+class PairingAuthorizationDialog(tk.Toplevel):
+    def __init__(self, parent, request, address, closed):
+        super().__init__(parent)
+        self.withdraw()
+        self.transient(parent)
+        self.title("Bluetooth authorization")
+        self.request = request
+        self.closed = closed
+        content = ttk.Frame(self, padding=16)
+        content.pack(fill="both", expand=True)
+        ttk.Label(
+            content, text=f"{request.message}\n\nSelected monitor: {address}",
+            wraplength=430, justify="left",
+        ).pack(anchor="w")
+        actions = ttk.Frame(content)
+        actions.pack(fill="x", pady=(14, 0))
+        ttk.Button(actions, text="Allow", command=lambda: self.answer(True)).pack(side="left", padx=(0, 8))
+        deny = ttk.Button(actions, text="Deny", command=lambda: self.answer(False))
+        deny.pack(side="left")
+        self.protocol("WM_DELETE_WINDOW", lambda: self.answer(False))
+        self.bind("<Escape>", lambda _event: self.answer(False))
+        center_window(self, parent)
+        self.lift()
+        deny.focus_set()
+
+    def answer(self, approved):
+        self.request.answer(approved)
+        self.dismiss()
+
+    def dismiss(self):
         self.closed()
         self.destroy()
 
@@ -423,6 +476,10 @@ class ReadingDisplay:
         self.to_date = tk.StringVar()
         self.results = queue.Queue()
         self.pair_results = queue.Queue()
+        self.pair_authorizations = queue.Queue()
+        self.pair_authorization_dialog = None
+        self.pair_error_dialog = None
+        self.use_linux_pairing_agent = tk.BooleanVar(value=False)
         self.busy = False
         self.sync_dialog: Optional[SyncDialog] = None
         self.sync_error_dialog: Optional[SyncErrorDialog] = None
@@ -693,6 +750,13 @@ class ReadingDisplay:
             controls, text="Pair monitor...", command=self.start_pairing, style="Dashboard.TButton",
         )
         self.pair_button.grid(row=7, column=2, sticky="ew", pady=(10, 0))
+        self.pair_agent_button = None
+        if sys.platform.startswith("linux"):
+            self.pair_agent_button = ttk.Checkbutton(
+                controls, text="Use in-app Linux pairing confirmation",
+                variable=self.use_linux_pairing_agent,
+            )
+            self.pair_agent_button.grid(row=9, column=0, columnspan=3, sticky="w", pady=(8, 0))
         device_status_label = ttk.Label(
             controls, textvariable=self.device_status, wraplength=700, justify="left", style="DashboardCard.TLabel",
         )
@@ -1363,21 +1427,40 @@ class ReadingDisplay:
         except (OSError, RuntimeError, ValueError) as exc:
             messagebox.showerror("Could not pair monitor", str(exc), parent=self.root)
             return
+        use_agent = sys.platform.startswith("linux") and self.use_linux_pairing_agent.get()
+        if use_agent:
+            prompt = (
+                "The app will temporarily become the system's default Bluetooth pairing agent. "
+                "Other pairing requests will be rejected, and an existing desktop agent may need "
+                "to be restarted afterward. Approve only the selected monitor in the app."
+            )
+        elif sys.platform.startswith("linux"):
+            prompt = (
+                "Approve any Linux Bluetooth authorization request for this monitor. "
+                "If no desktop prompt appears, use in-app Linux pairing confirmation."
+            )
+        else:
+            prompt = "Approve the Windows pairing prompt if it appears."
         if not messagebox.askyesno(
             "Pair monitor",
             "Confirm this is your monitor and the selected model and address are correct.\n\n"
             "Pairing changes the monitor's pairing configuration and may affect other connections. "
-            "Put the monitor in pairing mode (on Evolv, hold the Bluetooth button until -P- blinks). "
-            "Approve the Windows pairing prompt if it appears.\n\nStart pairing?",
+            "Put the monitor in pairing mode (on Evolv, hold the Bluetooth button until -P- blinks).\n\n"
+            f"{prompt}\n\nStart pairing?",
             parent=self.root,
         ):
             return
         self.set_download_busy(True)
-        self.device_status.set("Pairing the monitor... Approve the Windows pairing prompt if it appears.")
+        self.device_status.set("Pairing the monitor... Approve the Bluetooth request if it appears.")
 
         def worker():
             try:
-                pair_device(folder, address, model)
+                if use_agent:
+                    pair_with_confirmation(
+                        folder, address, model, lambda kind, request: self.pair_authorizations.put((kind, request))
+                    )
+                else:
+                    pair_device(folder, address, model)
                 self.pair_results.put(None)
             except (OSError, UnicodeError, ValueError, TypeError, RuntimeError, subprocess.TimeoutExpired) as exc:
                 self.pair_results.put(exc.with_traceback(None))
@@ -1386,18 +1469,36 @@ class ReadingDisplay:
         self.root.after(100, self.check_pairing)
 
     def check_pairing(self):
+        while True:
+            try:
+                kind, request = self.pair_authorizations.get_nowait()
+            except queue.Empty:
+                break
+            if kind == "request" and not request.result.done():
+                if self.pair_authorization_dialog is not None:
+                    request.answer(False)
+                else:
+                    self.pair_authorization_dialog = PairingAuthorizationDialog(
+                        self.root, request, self.address.get(), self.clear_pair_authorization
+                    )
+            elif kind == "dismiss" and self.pair_authorization_dialog is not None:
+                if self.pair_authorization_dialog.request is request:
+                    self.pair_authorization_dialog.dismiss()
         try:
             error = self.pair_results.get_nowait()
         except queue.Empty:
             self.root.after(100, self.check_pairing)
             return
         self.set_download_busy(False)
+        if self.pair_authorization_dialog is not None:
+            self.pair_authorization_dialog.answer(False)
         if error is not None:
             self.device_status.set("Pairing did not complete. Check the error before trying again.")
-            messagebox.showerror(
-                "Could not pair monitor",
-                "Pairing did not complete. The monitor's pairing configuration may have changed.\n\n" + str(error),
-                parent=self.root,
+            self.pair_error_dialog = SyncErrorDialog(
+                self.root,
+                describe_pairing_error(error) + "\n\nThe monitor's pairing configuration may have changed.",
+                str(error) or type(error).__name__, None, None, self.clear_pair_error,
+                title="Pairing problem", heading="Could not pair monitor",
             )
             return
         self.device_status.set(
@@ -1408,6 +1509,12 @@ class ReadingDisplay:
             "Pairing completed. Put the monitor in transfer mode, then select Connect and save device.",
             parent=self.root,
         )
+
+    def clear_pair_authorization(self):
+        self.pair_authorization_dialog = None
+
+    def clear_pair_error(self):
+        self.pair_error_dialog = None
 
     def open_sync(self):
         if self.scanning:
@@ -1474,6 +1581,8 @@ class ReadingDisplay:
             self.scan_button, self.forget_device_button, self.pair_button,
         ):
             control.configure(state=state)
+        if self.pair_agent_button is not None:
+            self.pair_agent_button.configure(state=state)
         self.model_dropdown.configure(state="disabled" if busy else "readonly")
         self.nearby_dropdown.configure(state="readonly" if not busy and self.discovered_devices else "disabled")
         self.dashboard.sync_button.configure(state=state)

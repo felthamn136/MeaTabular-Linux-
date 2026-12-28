@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from bp_app.device_connection import DeviceSelection, DiscoveredDevice, load_device_selection, save_device_selection
-from bp_app.display import ReadingDisplay, describe_transfer_error
+from bp_app.display import ReadingDisplay, describe_pairing_error, describe_transfer_error
 from bp_app.storage import archive_readings, load_archive
 from bp_app.automatic_sessions import AutomaticSessionSettings, load_settings, save_settings
 from bp_app.sessions import change_session_status, load_session_workspace
@@ -256,13 +256,82 @@ class SyncDialogTests(unittest.TestCase):
         with (
             patch("bp_app.display.pair_device", side_effect=RuntimeError("worker failed")),
             patch("bp_app.display.messagebox.askyesno", return_value=True),
-            patch("bp_app.display.messagebox.showerror") as error,
         ):
             self.app.pair_button.invoke()
             self.wait_for_transfer()
-        self.assertIn("may have changed", error.call_args.args[1])
-        self.assertIn("worker failed", error.call_args.args[1])
+        error = self.app.pair_error_dialog
+        self.assertIn("may have changed", error.message)
+        self.assertNotIn("worker failed", error.message)
+        self.assertIn("worker failed", error.details)
+        error.details_button.invoke()
+        self.assertTrue(error.details_frame.winfo_ismapped())
+        error.close()
         self.assertTrue(self.app.pair_button.instate(["!disabled"]))
+        self.assertFalse(self.database.exists())
+
+    def test_pairing_errors_explain_monitor_and_authorization_failures(self):
+        missing = describe_pairing_error(RuntimeError("Device not advertising within 30s"))
+        rejected = describe_pairing_error(RuntimeError("Could not enter key programming mode"))
+        self.assertIn("not found", missing)
+        self.assertIn("authorization", rejected)
+        self.assertIn("-P-", rejected)
+
+    def test_linux_pairing_confirmation_can_be_denied(self):
+        if self.app.pair_agent_button is None:
+            self.skipTest("Linux pairing confirmation only")
+
+        def pair(_folder, _address, _model, notify):
+            from bp_app.linux_bluetooth_agent import PairingAuthorization
+
+            request = PairingAuthorization("Allow pairing?")
+            notify("request", request)
+            approved = request.result.result(timeout=3)
+            notify("dismiss", request)
+            if not approved:
+                raise RuntimeError("Pairing denied")
+
+        self.app.use_linux_pairing_agent.set(True)
+        with (
+            patch("bp_app.display.pair_with_confirmation", side_effect=pair),
+            patch("bp_app.display.messagebox.askyesno", return_value=True),
+        ):
+            self.app.pair_button.invoke()
+            deadline = time.monotonic() + 3
+            while self.app.pair_authorization_dialog is None and time.monotonic() < deadline:
+                self.root.update()
+                time.sleep(0.01)
+            self.assertIsNotNone(self.app.pair_authorization_dialog)
+            self.app.pair_authorization_dialog.answer(False)
+            self.wait_for_transfer()
+        self.assertIn("Pairing denied", self.app.pair_error_dialog.details)
+        self.app.pair_error_dialog.close()
+        self.assertFalse(self.database.exists())
+
+    def test_linux_pairing_confirmation_can_be_approved(self):
+        if self.app.pair_agent_button is None:
+            self.skipTest("Linux pairing confirmation only")
+        def pair(_folder, _address, _model, notify):
+            from bp_app.linux_bluetooth_agent import PairingAuthorization
+
+            request = PairingAuthorization("Allow pairing?")
+            notify("request", request)
+            self.assertTrue(request.result.result(timeout=3))
+            notify("dismiss", request)
+
+        self.app.use_linux_pairing_agent.set(True)
+        with (
+            patch("bp_app.display.pair_with_confirmation", side_effect=pair),
+            patch("bp_app.display.messagebox.askyesno", return_value=True),
+            patch("bp_app.display.messagebox.showinfo"),
+        ):
+            self.app.pair_button.invoke()
+            deadline = time.monotonic() + 3
+            while self.app.pair_authorization_dialog is None and time.monotonic() < deadline:
+                self.root.update()
+                time.sleep(0.01)
+            self.assertIsNotNone(self.app.pair_authorization_dialog)
+            self.app.pair_authorization_dialog.answer(True)
+            self.wait_for_transfer()
         self.assertFalse(self.database.exists())
 
     def test_failed_connection_preserves_previously_saved_device(self):

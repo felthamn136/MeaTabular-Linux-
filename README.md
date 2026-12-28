@@ -2,14 +2,65 @@
 
 This is a work-in-progress Linux adaptation of the existing MeaTabularBP
 application. It includes local measurement history, manual entry, CSV import,
-charts, and reports. The Omblepy Bluetooth code is included, but Linux
-Bluetooth connectivity has not been tested. On Linux the Prompted BP
+charts, and reports. Bluetooth pairing and import with an Omron Evolv have
+been tested under WSLg; other Linux systems and monitors still need testing.
+On Linux the Prompted BP
 Assistant uses the bundled reading chime and pink-noise recording with `paplay`,
 `pw-play`, or `aplay`, and uses eSpeak NG or optionally Piper for spoken guidance. If chime playback
 fails, it displays an error and uses the system alert, which may be muted. Printing the
 bundled guide is Windows-only; the guide still describes the Windows version.
 Some window-position tests are unreliable under WSLg, so Linux window
 positioning needs further validation.
+
+### Versioning
+
+The Linux edition has its own version sequence, starting with
+`0.1.0-alpha.1` for the first AppImage prototype. Alpha builds are early tests;
+beta versions will follow broader testing. Application versions are separate
+from database schema versions. The reset sorts below earlier Linux package
+versions, so replacing a higher-numbered Debian package may require an
+explicit downgrade.
+
+### Local-test AppImage
+
+The x86_64 AppImage is a local-test prototype, **not yet cleared for
+redistribution**. The licences and permissions for Piper, the Cori voice and
+the bundled audio still need review. It contains Python, the application
+dependencies, Piper/Cori, eSpeak NG, an audio player and report fonts; no
+existing database is bundled. It was built on Ubuntu 26.04 and has not been
+verified on older distributions or other architectures. A graphical desktop,
+compatible host libraries, an audio service, a PDF viewer, and Bluetooth
+services and hardware are still needed where applicable.
+
+On first launch it creates an empty database at
+`~/.local/share/meatabular-bp-appimage/SQLite_UserDate/readings.sqlite3`.
+Later launches reuse it. This is separate from the source installation's
+database, which is not imported or changed. Back up the AppImage database
+separately; it can contain unencrypted personal information.
+
+To build a local prototype on Debian-family x86_64 Linux, supply a dedicated
+relocatable Python runtime with Tk, `uv`, the official x86_64 `appimagetool`,
+and the previously downloaded Cori files and `MODEL_CARD` (see below). The
+build also requires `dpkg-query`, `ldd`, `mksquashfs`, eSpeak NG, PulseAudio
+utilities, and DejaVu fonts. Dependencies are downloaded at build time; running
+the resulting app does not download them.
+
+```sh
+python3 tools/build_linux_appimage.py \
+  --runtime /path/to/standalone-python \
+  --uv /path/to/uv \
+  --appimagetool /path/to/appimagetool-x86_64.AppImage \
+  --voice-dir "$HOME/.local/share/meatabular-bp/piper/voices"
+./dist/MeaTabular-BP-0.1.0-alpha.1-x86_64.AppImage
+```
+
+The builder checks the tested Cori model hashes and refuses to overwrite an
+existing output. Use the version printed by the builder in the launch command.
+If FUSE is unavailable, run the image with
+`APPIMAGE_EXTRACT_AND_RUN=1`; this extracts it temporarily on each launch.
+The bundled Cori voice uses the tested slower pacing. The standalone runtime
+and Python packages must be suitable for the build system; this is not yet a
+reproducible, distribution-ready release process.
 
 ### Ubuntu/Debian installation
 
@@ -31,7 +82,7 @@ For source development on Ubuntu, install Python with Tkinter, a PDF opener,
 and the DejaVu fonts, then install the Python dependencies:
 
 ```sh
-sudo apt install python3 python3-venv python3-tk fonts-dejavu-core xdg-utils pulseaudio-utils espeak-ng
+sudo apt install python3 python3-venv python3-tk fonts-dejavu-core xdg-utils pulseaudio-utils espeak-ng bluez dbus
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python bp_test_display.py
@@ -44,6 +95,44 @@ contain unencrypted health information; protect the account, device and backups.
 Measurements and assessments are not diagnoses.
 PDF previews open in the system's default PDF viewer. Under WSL the app uses
 `gio` when available so the Linux viewer association is respected.
+
+### Bluetooth pairing on Linux and WSL
+
+Turn on Linux Bluetooth, select the exact monitor in **Device Setup**, and use
+**Find nearby devices**. For an Evolv, hold the Bluetooth button until `-P-`
+blinks, then select **Pair monitor**. Approve only the intended monitor in your
+desktop's Bluetooth prompt. If no prompt is available, select **Use in-app
+Linux pairing confirmation** before pairing; the app asks for permission rather
+than automatically approving requests. This option temporarily becomes the
+system's default Bluetooth agent and rejects requests for other devices. An
+existing desktop agent may need restarting afterward. The in-app agent supports
+authorization and numeric confirmation, not PIN entry.
+
+Pairing can change the monitor's pairing configuration and affect other
+connections. Do not reset the monitor as a routine troubleshooting step.
+Once paired, put it in normal transfer mode and select **Connect and save
+device**. This imports monitor user 1 into the current person's database.
+Pairing does not itself import readings.
+
+WSL needs a Bluetooth USB adapter attached to Linux; Windows Bluetooth is not
+automatically shared with WSL. With `usbipd-win` installed, run `usbipd list` in
+Windows PowerShell to identify the adapter and its current bus ID. In an
+administrator PowerShell, use `usbipd bind --busid <BUSID>` and then
+`usbipd attach --wsl --busid <BUSID>`. The adapter is unavailable to Windows
+while attached, so do not transfer one needed for a keyboard, mouse or other
+connection. If Windows reports the device is busy, investigate before using
+`usbipd bind --busid <BUSID> --force`; forced binding makes it unavailable to
+Windows and is persistent. No administrator commands should be run from the
+app.
+
+When finished, `usbipd detach --busid <BUSID>` in Windows returns an ordinarily
+bound adapter to Windows and disconnects it from all WSL distributions. If a
+forced binding keeps it unavailable, an administrator can use `usbipd unbind
+--busid <BUSID>` to stop sharing and restore Windows use. Only unbind a device
+when you intend to remove its persistent sharing configuration. These commands
+do not intentionally remove the Linux Bluetooth bond or application readings.
+USB attachment and Bluetooth behavior can vary between WSL versions and
+adapters.
 
 ### Optional natural speech on Linux
 
@@ -65,9 +154,10 @@ curl -fLO https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cb
 ```
 
 Reopen the app after installation. Cori becomes the default voice when Piper
-and both model files are present; eSpeak NG remains selectable. If Piper
-fails during a session, the app reports the failure and uses its existing
-reading alert; select eSpeak NG to continue with spoken guidance.
+and both model files are present, with slower speech and longer pauses between
+sentences for guidance; eSpeak NG remains selectable. If speech fails, the
+app reports the error and a failed spoken reading prompt falls back to the
+reading alert. Select eSpeak NG manually to continue with spoken guidance.
 
 If system Tkinter cannot be installed, a user-local Python runtime can be
 installed instead (this requires an existing Python installation with `venv`

@@ -107,11 +107,9 @@ the exact file or an agreed identifier.
 
 ## Engineering and release follow-up
 
-- [ ] **Fix a reproduced error-reporting gap:** if speech fails to start at a
-  reading prompt and the fallback chime starts, `play_chime()` clears the
-  speech error message. Speech is disabled and the chime starts, but the
-  user sees no speech error. Add a regression test covering the real chime
-  path. See [`prompt_reading` and `play_chime`](bp_app/monitoring_protocol_view.py).
+- [x] **Fix the speech error-reporting gap:** preserve the speech error when
+  the fallback chime starts or fails, with regression tests covering the real
+  chime path. See [`prompt_reading` and `play_chime`](bp_app/monitoring_protocol_view.py).
 - [ ] Test the full timed session, both reading prompts, reset/close,
   disconnects, muted audio, missing/corrupt model, slow synthesis, and the
   fallback on supported Linux/PulseAudio/PipeWire configurations. Confirm
@@ -121,10 +119,12 @@ the exact file or an agreed identifier.
   Ubuntu/Debian system, including Python/ONNX compatibility and an offline
   session after setup. Consider pinning reviewed dependency versions and
   verifying downloaded model checksums.
-- [ ] Update the bundled user guide: its
-  [speech section](docs/BP%20Test%20Display.md) currently describes Windows
-  voices, not the new Linux options. Rebuild the guide through the existing
-  guide tooling.
+- [x] Update the bundled user guide's speech section for Linux eSpeak NG and
+  optional Piper, and rebuild the guide through the existing guide tooling.
+- [ ] Hardware-test the new in-app Linux Bluetooth confirmation, denial and
+  cleanup on supported systems. Evolv pairing and user 1 import worked under
+  WSLg using a separately started `bluetoothctl` agent; that does not verify
+  the new in-app agent or other Linux configurations.
 - [ ] Review the uncommitted changes and release assets before distribution;
   ensure pending third-party permissions are resolved first.
 - [ ] For Flatpak and other releases, ship an empty database or initialise one

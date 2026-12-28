@@ -95,6 +95,25 @@ class ReportOpenerTests(unittest.TestCase):
             open_report_file(Path("/tmp/report.pdf"))
 
 
+class BundledReportFontTests(unittest.TestCase):
+    def test_appimage_uses_bundled_dejavu_fonts(self):
+        with (
+            patch("bp_app.report_pdf.sys.platform", "linux"),
+            patch.dict("bp_app.report_pdf.os.environ", {"MEATABULAR_APPIMAGE_ROOT": "/appimage"}),
+            patch("bp_app.report_pdf.Path.is_file", return_value=True),
+            patch("bp_app.report_pdf.pdfmetrics.getRegisteredFontNames", return_value=[]),
+            patch("bp_app.report_pdf.pdfmetrics.registerFont"),
+            patch("bp_app.report_pdf.pdfmetrics.registerFontFamily"),
+            patch("bp_app.report_pdf.TTFont") as font,
+        ):
+            register_report_fonts()
+        self.assertEqual(
+            [call.args[1] for call in font.call_args_list],
+            ["/appimage/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+             "/appimage/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"],
+        )
+
+
 class ReportTests(unittest.TestCase):
     def setUp(self):
         self.addCleanup(gc.collect)

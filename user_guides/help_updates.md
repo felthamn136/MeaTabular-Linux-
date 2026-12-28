@@ -104,7 +104,7 @@ To print, select the printer icon in Help. Print preview opens on the current pa
 
 ### 7.1 Before connecting a monitor
 
-Turn on Windows Bluetooth and keep your monitor nearby. Only the Evolv has been tested with this application; other listed models need application-level hardware testing. The app imports monitor user 1; Omron Complete ECG is not downloaded.
+Turn on Bluetooth and keep your monitor nearby. Under WSL, attach a USB Bluetooth adapter to Linux first; see the Linux README. Only the Evolv has been tested in this app; other models need testing. The app imports monitor user 1; Omron Complete ECG is not downloaded.
 
 Pairing changes the monitor's pairing configuration and may affect other connections. Use Pair monitor for a new or reset monitor, or when the app reports a pairing-key mismatch. A working monitor does not need pairing on every transfer.
 
@@ -114,13 +114,13 @@ Pairing changes the monitor's pairing configuration and may affect other connect
 
 2. Put the monitor in pairing mode. On Evolv, hold its Bluetooth button until -P- blinks. Select Find nearby devices, then choose your monitor, or enter its Bluetooth address manually. Confirm the model and address: nearby names do not prove a device's identity.
 
-3. Select Pair monitor. Read the warning, check the selected device and confirm. Keep the monitor nearby and in pairing mode while the app works.
+3. If Linux has no desktop Bluetooth prompt, select Use in-app Linux pairing confirmation. This temporarily takes over the default agent, rejects other devices and may require restarting a desktop agent. It supports authorization and numeric confirmation, not PIN entry.
 
-4. Windows may ask permission to connect or pair. If the prompt is for your monitor, choose Yes, Allow or Pair, as shown. Wording varies; check the taskbar if it is hidden. Do not approve an unfamiliar device. Wait for the app's pairing result.
+4. Select Pair monitor, read the warning and confirm. Approve the Bluetooth request only for your monitor, and wait for the app's result.
 
 5. After pairing succeeds, put the monitor in normal transfer mode and select Connect and save device. Wait for the result, then review the readings in Measurement History.
 
-After a successful transfer the app saves the model, address and advertised name. Forget saved device removes only that selection, not measurements, the Windows Bluetooth bond or the monitor's key.
+After a successful transfer the app saves the model, address and name. Forget saved device removes only that selection, not readings, the Bluetooth bond or the monitor's key.
 
 ### 7.3 Later transfers and troubleshooting
 
@@ -190,7 +190,11 @@ The optional Dashboard timer prompts for a first reading after five minutes, wai
 
 Pink noise optionally plays during the initial rest and the final three-minute interval, not during the one-minute reading period or after the second-reading prompt. Reset restarts the sequence; use the computer's audio controls for volume. If the supplied WAV is unavailable, choose a local WAV when prompted.
 
-Breathing guidance is optional and separate from pink noise. During the first five minutes, it shows settling, natural breathing, a gentle five-second in/out count and a return to normal breathing. Spoken guidance reads the stage instructions; the count is visual. Choose an installed desktop or newer Windows voice; voices vary by computer. If a voice list cannot load, the other remains available and an error is shown. Reading prompts use speech if enabled, otherwise a chime. Stop if uncomfortable. Paced breathing may affect readings: follow your clinician's instructions.
+Breathing guidance is optional and separate from pink noise. During the first five minutes, it shows settling, natural breathing, a gentle five-second in/out count and a return to normal breathing. Enable it before Spoken guidance to hear the stage instructions; the count is visual. Stop if uncomfortable. Paced breathing may affect readings: follow your clinician's instructions.
+
+On Linux, choose an eSpeak NG voice or optional Piper Cori high. Piper and its voice are installed separately; see Optional natural speech on Linux in the repository README, then reopen the app. When available, Cori is the default, with slower speech and longer sentence pauses; eSpeak remains selectable. Windows offers installed desktop and newer voices. Voice changes apply at the next prompt.
+
+Reading prompts use speech if enabled, otherwise a chime. If speech fails, an error is shown; a failed spoken reading prompt falls back to a chime or system alert. Select eSpeak manually if Piper fails. Linux audio also requires a working output and paplay, pw-play or aplay.
 
 # Page 18
 
@@ -340,7 +344,7 @@ No. Review and save the PDF yourself, protect it, and use a secure channel accep
 
 ### What does the application version mean?
 
-The About tab shows the installed version. Versions use MAJOR.MINOR.PATCH: major changes may be incompatible, minor changes add features, and patches fix issues. Before version 1.0, minor updates can also include incompatible changes. A beta suffix identifies a pre-release; the number after it distinguishes successive betas. The installer uses the same version as its application build. Database schema versions are separate.
+The About tab shows the installed version. Versions use MAJOR.MINOR.PATCH: major changes may be incompatible, minor changes add features, and patches fix issues. Before version 1.0, minor updates can also include incompatible changes. Alpha and beta suffixes identify pre-releases; the number after each distinguishes successive builds. The Linux edition uses its own version sequence. The installer uses the same version as its application build. Database schema versions are separate.
 
 ### A final reminder
 

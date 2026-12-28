@@ -8,7 +8,10 @@ from contextlib import closing
 from .schema import CURRENT_READING_COLUMNS, READING_COLUMNS, database_available, validate_current_database
 
 
-def user_data_locations(home, local_appdata, *, beta=False):
+def user_data_locations(home, local_appdata, *, beta=False, appimage=False):
+    if appimage:
+        app_home = home / ".local" / "share" / "meatabular-bp-appimage"
+        return app_home, app_home / "readings"
     database_home = home / "MeaTabula-Beta" if beta else home
     app_folder = "MeaTabularBP-Beta" if beta else "MeaTabularBP"
     fallback = ".mea-tabular-bp-beta" if beta else ".mea-tabular-bp"

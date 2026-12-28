@@ -310,6 +310,28 @@ class ReadingTests(unittest.TestCase):
             self.assertEqual(len(load_archive(old_database)), 1)
             self.assertEqual(len(load_archive(old_legacy)), 1)
 
+    def test_appimage_starts_empty_and_preserves_other_and_own_data(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            existing = home / "SQLite_UserDate" / "readings.sqlite3"
+            appimage = home / ".local/share/meatabular-bp-appimage/SQLite_UserDate/readings.sqlite3"
+            archive_readings(existing, [("2026-01-01 10:00:00", 120, 80, 70, 0, 0)])
+            with (
+                patch("sys.argv", ["bp_test_display.py"]),
+                patch("bp_test_display.sys.platform", "linux"),
+                patch.dict("os.environ", {"MEATABULAR_APPIMAGE": "1", "LOCALAPPDATA": ""}),
+                patch("bp_test_display.Path.home", return_value=home),
+                patch("bp_test_display.tk.Tk"),
+                patch("bp_test_display.set_application_icon"),
+                patch("bp_test_display.ReadingDisplay"),
+            ):
+                bp_test_display.main()
+                self.assertEqual(load_archive(appimage), [])
+                archive_readings(appimage, [("2026-01-02 10:00:00", 121, 81, 71, 0, 0)])
+                bp_test_display.main()
+            self.assertEqual(len(load_archive(appimage)), 1)
+            self.assertEqual(load_archive(existing)[0][:4], ("2026-01-01 10:00:00", 120, 80, 70))
+
     def test_startup_reports_preview_cleanup_failure_without_blocking_app(self):
         with tempfile.TemporaryDirectory() as folder:
             home = Path(folder)

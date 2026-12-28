@@ -38,7 +38,9 @@ def register_report_fonts():
         fonts = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
         filenames = ("arial.ttf", "arialbd.ttf")
     else:
-        fonts = Path("/usr/share/fonts/truetype/dejavu")
+        appimage_root = os.environ.get("MEATABULAR_APPIMAGE_ROOT")
+        fonts = (Path(appimage_root) / "usr/share/fonts/truetype/dejavu" if appimage_root
+                 else Path("/usr/share/fonts/truetype/dejavu"))
         filenames = ("DejaVuSans.ttf", "DejaVuSans-Bold.ttf")
     for name, filename in zip((FONT, BOLD), filenames):
         if name not in pdfmetrics.getRegisteredFontNames():

@@ -1,4 +1,5 @@
 terminaltables
 bleak
+dbus-fast; sys_platform == "linux"
 reportlab>=4,<6
 Pillow>=10,<14

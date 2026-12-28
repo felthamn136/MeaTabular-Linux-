@@ -260,15 +260,21 @@ to read the full guidance in a separate themed window. The timer does not save o
 first five minutes it displays settling and natural-breathing instructions,
 then a visual five-second in/out count, followed by normal breathing. Stop if
 uncomfortable; paced breathing may affect readings, so follow the clinician's
-instructions. **Spoken guidance** optionally reads stage instructions using a
-local Windows voice; the count is visual. Select an installed compatible voice
-by name and reported gender. Both desktop and newer Windows voices are listed;
-availability varies and voices are not bundled. If one voice list cannot be
-loaded, the other remains available and an error is displayed.
+instructions. Enable **Breathing guidance** before **Spoken guidance** to hear
+stage instructions; the count is visual. On Linux, select an eSpeak NG voice or
+optional offline Piper Cori high. Piper and its model are installed separately; see **Optional natural
+speech on Linux** in the repository README and reopen the app after setup.
+Cori becomes the default when Piper, the model and its configuration are
+available, with slower speech and longer sentence pauses; eSpeak remains
+selectable. Linux playback requires a working audio
+output and `paplay`, `pw-play` or `aplay`. Windows offers installed desktop
+and newer voices; availability varies. Voice-discovery errors are displayed.
 Voice changes take effect at the next spoken prompt. Reading prompts use speech
-when enabled and otherwise a chime; if speech fails, the chime is used instead.
-An audio error is displayed without stopping the timer or visual guidance. The
-reading prompt timings are unchanged.
+when enabled and otherwise a chime; a failed spoken reading prompt falls back
+to a chime or system alert. If Piper fails, select eSpeak manually to continue
+with speech.
+An audio error is displayed without stopping the timer or visual guidance.
+The reading prompt timings are unchanged.
 Tick **Pink noise** to loop a local WAV file during the initial rest and final
 three-minute interval. It stops during the one-minute reading period, at the
 second-reading prompt, and when the timer resets or closes. The
@@ -379,10 +385,15 @@ choose the monitor model and find or enter its Bluetooth address. A nearby name
 does not prove a monitor's model; confirm the selected device yourself. For a
 new or reset monitor, select **Pair monitor**, put the monitor into pairing
 mode and confirm the operation. On Evolv, hold the Bluetooth button until `-P-`
-blinks. Windows may ask permission to connect or pair: if the prompt is for
-your monitor, select **Yes**, **Allow** or **Pair**, as shown. Wording varies by
-Windows version; check the taskbar if the prompt is hidden and do not approve
-an unfamiliar device. Wait for the app's pairing result. Pairing changes the
+blinks. Approve the operating system's Bluetooth prompt only for your monitor.
+On Linux, if there is no desktop prompt, select **Use in-app Linux pairing
+confirmation** before starting. This temporarily makes the app the system's
+default Bluetooth agent and rejects other devices' requests; an existing
+desktop agent may need restarting afterward. Approve only the selected monitor.
+The option supports authorization and numeric confirmation, not PIN entry.
+Under WSL, a USB Bluetooth adapter must first be attached to Linux; see the Linux
+README for setup and returning it to Windows. Wait for the app's pairing result.
+Pairing changes the
 monitor's pairing configuration and may affect other connections. Once paired,
 put it in normal Bluetooth transfer mode and select **Connect and save device**.
 The app imports user 1 readings into the current person's database.
@@ -392,7 +403,7 @@ readout support in Omblepy but require app-level hardware testing.
 After a successful transfer, the selected model, address and advertised name
 are saved in `device.json` alongside the database, separately from readings.
 **Forget saved device** removes those details only; it does not remove the
-Windows Bluetooth bond or change the monitor. For later transfers, select
+operating-system Bluetooth bond or change the monitor. For later transfers, select
 **Synchronise** on Dashboard, activate the paired monitor's normal Bluetooth
 transfer mode, and select **Start synchronisation**. The
 progress bar advances through preparation, reading, saving and display refresh.

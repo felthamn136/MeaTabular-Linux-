@@ -33,6 +33,7 @@ def main():
     database_home, data_root = user_data_locations(
         Path.home(), Path(local_appdata) if local_appdata else None,
         beta=getattr(sys, "frozen", False),
+        appimage=sys.platform.startswith("linux") and os.environ.get("MEATABULAR_APPIMAGE") == "1",
     )
     data_folder = new_test_folder(data_root)
     default_folder = Path(__file__).resolve().parent

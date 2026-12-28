@@ -14,6 +14,7 @@ DEPENDENCIES = (
     "python3 (>= 3.10)",
     "python3-tk",
     "python3-bleak",
+    "python3-dbus-fast",
     "python3-terminaltables",
     "python3-reportlab (>= 4)",
     "python3-reportlab (<< 6)",
